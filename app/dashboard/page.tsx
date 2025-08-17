@@ -28,13 +28,39 @@ export default function DashboardPage() {
 
   useEffect(() => {
     checkConnection();
-  }, []);
+    
+    // Set up periodic session check every 5 minutes
+    const sessionCheckInterval = setInterval(async () => {
+      try {
+        const response = await fetch('/api/session');
+        if (response.status === 401) {
+          console.log('Session expired during periodic check, redirecting to connect page');
+          router.push('/connect');
+        }
+      } catch (error) {
+        console.error('Periodic session check error:', error);
+      }
+    }, 5 * 60 * 1000); // Check every 5 minutes
+
+    return () => {
+      clearInterval(sessionCheckInterval);
+    };
+  }, [router]);
 
   const checkConnection = async () => {
     try {
+      // First check session status
+      const sessionResponse = await fetch('/api/session');
+      if (sessionResponse.status === 401) {
+        console.log('Session expired or not found, redirecting to connect page');
+        router.push('/connect');
+        return;
+      }
+
+      // Then load tables
       const response = await fetch('/api/tables');
       if (response.status === 401) {
-        console.log('Session expired or not found, redirecting to connect page');
+        console.log('Session expired during table load, redirecting to connect page');
         router.push('/connect');
         return;
       }

@@ -10,8 +10,8 @@ const sessions = new Map<string, {
   isPersistent: boolean;
 }>();
 
-const SESSION_TIMEOUT = 24 * 60 * 60 * 1000; // 24 hours
-const CLEANUP_INTERVAL = 60 * 60 * 1000; // Clean up every hour
+const SESSION_TIMEOUT = 7 * 24 * 60 * 60 * 1000; // 7 days instead of 24 hours
+const CLEANUP_INTERVAL = 6 * 60 * 60 * 1000; // Clean up every 6 hours instead of every hour
 const MAX_SESSIONS = 100; // Maximum number of sessions to keep in memory
 
 let cleanupRunning = false;
@@ -84,14 +84,18 @@ export function cleanupExpiredSessions(): void {
     let cleanedCount = 0;
 
     for (const [sessionId, session] of sessions.entries()) {
-      // Don't clean up persistent sessions unless they're very old
-      if (session.isPersistent && (now - session.lastActivity) < (SESSION_TIMEOUT / 2)) {
-        console.log(`Skipping cleanup for persistent session: ${sessionId}`);
+      // Only clean up sessions that are truly expired (more than 7 days old)
+      // Don't clean up persistent sessions unless they're very old (more than 14 days)
+      const sessionAge = now - session.lastActivity;
+      const isVeryOld = sessionAge > (SESSION_TIMEOUT * 2); // 14 days
+      
+      if (session.isPersistent && !isVeryOld) {
+        console.log(`Skipping cleanup for persistent session: ${sessionId}, age: ${sessionAge}ms`);
         continue;
       }
 
-      if (now - session.lastActivity > SESSION_TIMEOUT) {
-        console.log(`Cleaning up expired session: ${sessionId}, age: ${now - session.lastActivity}ms`);
+      if (sessionAge > SESSION_TIMEOUT) {
+        console.log(`Cleaning up expired session: ${sessionId}, age: ${sessionAge}ms`);
         deleteSession(sessionId);
         cleanedCount++;
       }
@@ -99,6 +103,8 @@ export function cleanupExpiredSessions(): void {
 
     if (cleanedCount > 0) {
       console.log(`Cleaned up ${cleanedCount} expired sessions`);
+    } else {
+      console.log('No expired sessions to clean up');
     }
   } finally {
     cleanupRunning = false;
@@ -139,11 +145,13 @@ export function isSessionValid(sessionId: string): boolean {
     return false;
   }
   
-  const isValid = (Date.now() - session.lastActivity) <= SESSION_TIMEOUT;
+  const sessionAge = Date.now() - session.lastActivity;
+  const isValid = sessionAge <= SESSION_TIMEOUT;
+  
   if (!isValid) {
-    console.log(`Session validation failed - session expired: ${sessionId}`);
+    console.log(`Session validation failed - session expired: ${sessionId}, age: ${sessionAge}ms`);
   } else {
-    console.log(`Session validation successful: ${sessionId}`);
+    console.log(`Session validation successful: ${sessionId}, age: ${sessionAge}ms`);
   }
   return isValid;
 }
@@ -151,19 +159,23 @@ export function isSessionValid(sessionId: string): boolean {
 export function refreshSession(sessionId: string): boolean {
   const session = sessions.get(sessionId);
   if (!session) {
+    console.log(`Cannot refresh session - session not found: ${sessionId}`);
     return false;
   }
   
+  const oldActivity = session.lastActivity;
   session.lastActivity = Date.now();
-  console.log(`Session refreshed: ${sessionId}`);
+  console.log(`Session refreshed: ${sessionId}, old activity: ${oldActivity}, new activity: ${session.lastActivity}`);
   return true;
 }
 
 // Only start cleanup after a delay to prevent immediate clearing
+// Increased delay to 5 minutes and reduced frequency to every 6 hours
 setTimeout(() => {
   setInterval(() => {
     if (!cleanupRunning) {
+      console.log('Running scheduled session cleanup...');
       cleanupExpiredSessions();
     }
   }, CLEANUP_INTERVAL);
-}, 60000); // Start cleanup after 1 minute
+}, 5 * 60 * 1000); // Start cleanup after 5 minutes

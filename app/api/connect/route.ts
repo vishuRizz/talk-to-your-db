@@ -47,12 +47,12 @@ export async function POST(request: NextRequest) {
       { status: 200 }
     );
 
-    // Set a secure cookie with session ID - 24 hours expiration
+    // Set a secure cookie with session ID - 7 days expiration
     response.cookies.set('db-session', sessionId, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'strict',
-      maxAge: 24 * 60 * 60 // 24 hours in seconds
+      maxAge: 7 * 24 * 60 * 60 // 7 days in seconds
     });
 
     console.log('Cookie set for session:', sessionId);

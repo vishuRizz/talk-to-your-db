@@ -65,6 +65,14 @@ export default function DatabaseOverview({ tables, summary, onViewTable }: Datab
     try {
       console.log('Viewing table from overview:', table.table_schema, table.table_name);
       
+      // First check session status
+      const sessionResponse = await fetch('/api/session');
+      if (sessionResponse.status === 401) {
+        console.log('Session expired during table view, redirecting to connect');
+        router.push('/connect');
+        return;
+      }
+      
       const response = await fetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

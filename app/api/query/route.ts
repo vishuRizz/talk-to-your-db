@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'strict',
-        maxAge: 24 * 60 * 60 // 24 hours in seconds
+        maxAge: 7 * 24 * 60 * 60 // 7 days in seconds
       });
       console.log('Query endpoint - Session cookie refreshed');
     }

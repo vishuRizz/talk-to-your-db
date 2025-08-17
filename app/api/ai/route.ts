@@ -3,6 +3,7 @@ import { generateSQLFromQuestion, validateGeneratedSQL } from '../../lib/openai'
 import { getTables, getTableColumns, executeQuery, isConnected } from '../../lib/database';
 import { ColumnInfo } from '../../types/database';
 import { cookies } from 'next/headers';
+import { refreshSession } from '../../lib/session';
 
 /**
  * POST /api/ai
@@ -13,12 +14,19 @@ export async function POST(request: NextRequest) {
     const cookieStore = await cookies();
     const sessionId = cookieStore.get('db-session')?.value;
 
+    console.log('AI API - Session ID:', sessionId);
+    console.log('AI API - isConnected check:', sessionId ? isConnected(sessionId) : false);
+
     if (!sessionId || !isConnected(sessionId)) {
+      console.log('AI API - Session validation failed');
       return NextResponse.json(
         { error: 'Database not connected. Please connect to a database first.' },
         { status: 401 }
       );
     }
+
+    // Refresh session activity
+    refreshSession(sessionId);
 
     const { question } = await request.json();
 
@@ -70,7 +78,7 @@ export async function POST(request: NextRequest) {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
         sameSite: 'strict',
-        maxAge: 24 * 60 * 60 // 24 hours in seconds
+        maxAge: 7 * 24 * 60 * 60 // 7 days in seconds
       });
     }
 
