@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
+type ChatMessage = {
+  role: "system" | "user" | "assistant";
+  content: string;
+};
+
 export async function POST(request: NextRequest) {
   try {
     const { prompt, systemMessage, temperature = 0.7, maxOutputTokens = 512, context = [] } = await request.json();
@@ -12,15 +17,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'MISTRAL_API_KEY is not configured' }, { status: 500 });
     }
 
-    const messages: any[] = [];
+    const messages: ChatMessage[] = [];
 
     if (systemMessage) {
       messages.push({ role: 'system', content: systemMessage });
     }
 
     if (context.length) {
-      // Assuming context is already in { role, content } format
-      messages.push(...context);
+      // Assuming context is already valid { role, content } objects
+      messages.push(...context as ChatMessage[]);
     }
 
     messages.push({ role: 'user', content: prompt });
@@ -32,7 +37,7 @@ export async function POST(request: NextRequest) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "mistral-medium", // you can also try mistral-tiny, mistral-large depending on access
+        model: "mistral-medium",
         messages,
         temperature,
         max_tokens: maxOutputTokens,
