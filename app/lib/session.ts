@@ -1,33 +1,27 @@
 import { Pool } from 'pg';
 import { DatabaseConnection } from '../types/database';
 
-// Simple in-memory session store
-// In production, use Redis or database for session storage
 const sessions = new Map<string, {
   connectionPool: Pool;
   connectionString: string;
   lastActivity: number;
   createdAt: number;
   accessCount: number;
-  isPersistent: boolean; // Add persistence flag
+  isPersistent: boolean;
 }>();
 
 const SESSION_TIMEOUT = 24 * 60 * 60 * 1000; // 24 hours
 const CLEANUP_INTERVAL = 60 * 60 * 1000; // Clean up every hour
 const MAX_SESSIONS = 100; // Maximum number of sessions to keep in memory
 
-// Track if cleanup is running to prevent concurrent cleanup
 let cleanupRunning = false;
 
-/**
- * Create a new session with database connection
- */
 export function createSession(sessionId: string, connectionString: string, connectionPool: Pool): void {
   console.log(`Creating session: ${sessionId}, current sessions: ${sessions.size}`);
-  
-  // Clean up old sessions if we're at capacity
+
+  // Only clean up if we're at capacity
   if (sessions.size >= MAX_SESSIONS) {
-    cleanupOldestSessions(Math.floor(MAX_SESSIONS * 0.2)); // Remove 20% of oldest sessions
+    cleanupOldestSessions(Math.floor(MAX_SESSIONS * 0.2));
   }
 
   sessions.set(sessionId, {
@@ -36,14 +30,11 @@ export function createSession(sessionId: string, connectionString: string, conne
     lastActivity: Date.now(),
     createdAt: Date.now(),
     accessCount: 0,
-    isPersistent: true // Mark as persistent
+    isPersistent: true
   });
   console.log(`Session created: ${sessionId}, total sessions: ${sessions.size}`);
 }
 
-/**
- * Get session by ID
- */
 export function getSession(sessionId: string): { connectionPool: Pool; connectionString: string } | null {
   const session = sessions.get(sessionId);
   if (!session) {
@@ -65,9 +56,6 @@ export function getSession(sessionId: string): { connectionPool: Pool; connectio
   return session;
 }
 
-/**
- * Delete session
- */
 export function deleteSession(sessionId: string): void {
   const session = sessions.get(sessionId);
   if (session) {
@@ -84,34 +72,31 @@ export function deleteSession(sessionId: string): void {
   }
 }
 
-/**
- * Clean up expired sessions
- */
 export function cleanupExpiredSessions(): void {
   if (cleanupRunning) {
     console.log('Cleanup already running, skipping...');
     return;
   }
-  
+
   cleanupRunning = true;
   try {
     const now = Date.now();
     let cleanedCount = 0;
-    
+
     for (const [sessionId, session] of sessions.entries()) {
-      // Don't clean up persistent sessions immediately
+      // Don't clean up persistent sessions unless they're very old
       if (session.isPersistent && (now - session.lastActivity) < (SESSION_TIMEOUT / 2)) {
         console.log(`Skipping cleanup for persistent session: ${sessionId}`);
         continue;
       }
-      
+
       if (now - session.lastActivity > SESSION_TIMEOUT) {
         console.log(`Cleaning up expired session: ${sessionId}, age: ${now - session.lastActivity}ms`);
         deleteSession(sessionId);
         cleanedCount++;
       }
     }
-    
+
     if (cleanedCount > 0) {
       console.log(`Cleaned up ${cleanedCount} expired sessions`);
     }
@@ -120,24 +105,18 @@ export function cleanupExpiredSessions(): void {
   }
 }
 
-/**
- * Clean up oldest sessions (for memory management)
- */
 export function cleanupOldestSessions(count: number): void {
   const sessionArray = Array.from(sessions.entries())
     .sort((a, b) => a[1].lastActivity - b[1].lastActivity);
-  
+
   const toDelete = sessionArray.slice(0, count);
   for (const [sessionId] of toDelete) {
     deleteSession(sessionId);
   }
-  
+
   console.log(`Cleaned up ${toDelete.length} oldest sessions for memory management`);
 }
 
-/**
- * Get session info for debugging
- */
 export function getSessionInfo(): { totalSessions: number; sessions: Array<{ id: string; age: number; lastActivity: number; accessCount: number }> } {
   const now = Date.now();
   const sessionList = Array.from(sessions.entries()).map(([id, session]) => ({
@@ -146,16 +125,13 @@ export function getSessionInfo(): { totalSessions: number; sessions: Array<{ id:
     lastActivity: now - session.lastActivity,
     accessCount: session.accessCount
   }));
-  
+
   return {
     totalSessions: sessions.size,
     sessions: sessionList
   };
 }
 
-/**
- * Check if session exists and is valid
- */
 export function isSessionValid(sessionId: string): boolean {
   const session = sessions.get(sessionId);
   if (!session) {
@@ -172,9 +148,22 @@ export function isSessionValid(sessionId: string): boolean {
   return isValid;
 }
 
-// Clean up expired sessions every hour, but only if not already running
-setInterval(() => {
-  if (!cleanupRunning) {
-    cleanupExpiredSessions();
+export function refreshSession(sessionId: string): boolean {
+  const session = sessions.get(sessionId);
+  if (!session) {
+    return false;
   }
-}, CLEANUP_INTERVAL);
+  
+  session.lastActivity = Date.now();
+  console.log(`Session refreshed: ${sessionId}`);
+  return true;
+}
+
+// Only start cleanup after a delay to prevent immediate clearing
+setTimeout(() => {
+  setInterval(() => {
+    if (!cleanupRunning) {
+      cleanupExpiredSessions();
+    }
+  }, CLEANUP_INTERVAL);
+}, 60000); // Start cleanup after 1 minute

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { 
   Database, 
   Users, 
@@ -11,10 +12,12 @@ import {
   ChevronDown,
   ChevronRight,
   Info,
-  TrendingUp
+  TrendingUp,
+  ArrowLeft
 } from 'lucide-react';
 import { getCategoryInfo } from '../lib/table-categorizer';
-import { TableInfo } from '../types/database';
+import { TableInfo, QueryResult } from '../types/database';
+import DataTable from './DataTable';
 
 interface DatabaseOverviewProps {
   tables: TableInfo[];
@@ -35,6 +38,11 @@ interface DatabaseOverviewProps {
 export default function DatabaseOverview({ tables, summary, onViewTable }: DatabaseOverviewProps) {
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(['user_data']));
   const [showSystemTables, setShowSystemTables] = useState(false);
+  const [selectedTable, setSelectedTable] = useState<TableInfo | null>(null);
+  const [tableData, setTableData] = useState<QueryResult | null>(null);
+  const [isExecuting, setIsExecuting] = useState(false);
+  const [error, setError] = useState('');
+  const router = useRouter();
 
   const toggleCategory = (category: string) => {
     const newExpanded = new Set(expandedCategories);
@@ -48,6 +56,98 @@ export default function DatabaseOverview({ tables, summary, onViewTable }: Datab
 
   const userTables = tables.filter(t => t.is_user_table);
   const systemTables = tables.filter(t => !t.is_user_table);
+
+  const handleViewTable = async (table: TableInfo) => {
+    setSelectedTable(table);
+    setIsExecuting(true);
+    setError('');
+    
+    try {
+      console.log('Viewing table from overview:', table.table_schema, table.table_name);
+      
+      const response = await fetch('/api/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          sql: `SELECT * FROM ${table.table_schema}.${table.table_name} LIMIT 100` 
+        }),
+      });
+
+      console.log('Table view response status:', response.status);
+
+      if (response.status === 401) {
+        console.log('Session expired during table view, redirecting to connect');
+        router.push('/connect');
+        return;
+      }
+
+      if (response.ok) {
+        const result = await response.json();
+        setTableData(result);
+        console.log('Table data loaded successfully');
+      } else {
+        const errorData = await response.json();
+        const errorMessage = errorData.error || 'Failed to load table data';
+        console.error('Table view error:', errorMessage);
+        setError(errorMessage);
+      }
+    } catch (error) {
+      console.error('Table view exception:', error);
+      setError('Failed to load table data');
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleBackToOverview = () => {
+    setSelectedTable(null);
+    setTableData(null);
+    setError('');
+  };
+
+  if (selectedTable) {
+    return (
+      <div className="space-y-6">
+        <div className="flex items-center gap-3 mb-6">
+          <button
+            onClick={handleBackToOverview}
+            className="flex items-center gap-2 px-4 py-2 text-sm bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Overview
+          </button>
+          <div>
+            <h2 className="text-2xl font-bold text-gray-900">
+              {selectedTable.table_name}
+            </h2>
+            <p className="text-gray-600">
+              {selectedTable.table_schema} • {selectedTable.description}
+            </p>
+          </div>
+        </div>
+
+        {isExecuting ? (
+          <div className="flex items-center justify-center py-12">
+            <div className="text-center">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
+              <span className="text-gray-600">Loading table data...</span>
+            </div>
+          </div>
+        ) : tableData ? (
+          <DataTable
+            columns={tableData.columns}
+            rows={tableData.rows}
+            rowCount={tableData.rowCount}
+            executionTime={tableData.executionTime}
+          />
+        ) : (
+          <div className="text-center py-12 text-gray-500">
+            No data available for this table
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -137,7 +237,7 @@ export default function DatabaseOverview({ tables, summary, onViewTable }: Datab
                   <div
                     key={`${table.table_schema}.${table.table_name}`}
                     className="p-4 border border-gray-200 rounded-lg hover:border-blue-300 hover:shadow-md transition-all cursor-pointer"
-                    onClick={() => onViewTable(table)}
+                    onClick={() => handleViewTable(table)}
                   >
                     <div className="flex items-start justify-between mb-2">
                       <h3 className="font-medium text-gray-900">{table.table_name}</h3>
@@ -218,7 +318,7 @@ export default function DatabaseOverview({ tables, summary, onViewTable }: Datab
                           <div
                             key={`${table.table_schema}.${table.table_name}`}
                             className="p-3 border border-gray-200 rounded-lg hover:border-gray-300 transition-all cursor-pointer"
-                            onClick={() => onViewTable(table)}
+                            onClick={() => handleViewTable(table)}
                           >
                             <div className="flex items-start justify-between mb-2">
                               <h4 className="font-medium text-gray-900 text-sm">{table.table_name}</h4>
@@ -250,7 +350,7 @@ export default function DatabaseOverview({ tables, summary, onViewTable }: Datab
             {userTables.map((table) => (
               <button
                 key={`${table.table_schema}.${table.table_name}`}
-                onClick={() => onViewTable(table)}
+                onClick={() => handleViewTable(table)}
                 className="px-3 py-1 bg-blue-100 text-blue-700 rounded-md text-sm hover:bg-blue-200 transition-colors"
               >
                 View {table.table_name}

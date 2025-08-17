@@ -1,6 +1,6 @@
 import { Pool, PoolClient } from 'pg';
 import { DatabaseConnection, QueryResult, TableInfo, ColumnInfo } from '../types/database';
-import { createSession, getSession, deleteSession, isSessionValid } from './session';
+import { createSession, getSession, deleteSession, isSessionValid, refreshSession } from './session';
 
 /**
  * Parse PostgreSQL connection string
@@ -130,6 +130,9 @@ export function isConnected(sessionId: string): boolean {
  * Get database client
  */
 export async function getClient(sessionId: string): Promise<PoolClient> {
+  // Refresh session activity
+  refreshSession(sessionId);
+  
   const session = getSession(sessionId);
   if (!session) {
     throw new Error('Database connection not initialized or session expired');
@@ -152,6 +155,9 @@ export async function executeQuery(sql: string, params: unknown[] = [], sessionI
   let client: PoolClient | null = null;
   
   try {
+    // Refresh session activity before query
+    refreshSession(sessionId);
+    
     client = await getClient(sessionId);
     const result = await client.query(sql, params);
     const executionTime = Date.now() - startTime;
