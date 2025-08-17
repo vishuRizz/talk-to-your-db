@@ -2,20 +2,26 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Database, Table, MessageSquare, Code, LogOut, Loader2, AlertCircle } from 'lucide-react';
+import { Database, Table, MessageSquare, Code, LogOut, Loader2, AlertCircle, ArrowLeft, Link } from 'lucide-react';
 import DataTable from '../components/DataTable';
 import AIChat from '../components/AIChat';
-import { QueryResult } from '../types/database';
+import DatabaseOverview from '../components/DatabaseOverview';
+import TableRelationships from '../components/TableRelationships';
+import { QueryResult, TableInfo } from '../types/database';
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState('tables');
-  const [tables, setTables] = useState([]);
+  const [tables, setTables] = useState<TableInfo[]>([]);
+  const [tableColumns, setTableColumns] = useState<Record<string, any[]>>({});
+  const [summary, setSummary] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isConnected, setIsConnected] = useState(false);
   const [customQuery, setCustomQuery] = useState('');
   const [queryResult, setQueryResult] = useState<QueryResult | null>(null);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState('');
+  const [selectedTable, setSelectedTable] = useState<TableInfo | null>(null);
+  const [tableData, setTableData] = useState<QueryResult | null>(null);
   const router = useRouter();
 
   useEffect(() => {
@@ -27,6 +33,7 @@ export default function DashboardPage() {
       const response = await fetch('/api/tables');
       if (response.status === 401) {
         // Not connected, redirect to connect page
+        console.log('Session expired or not found, redirecting to connect page');
         router.push('/connect');
         return;
       }
@@ -34,10 +41,13 @@ export default function DashboardPage() {
         setIsConnected(true);
         const data = await response.json();
         setTables(data.tables);
+        setTableColumns(data.tableColumns);
+        setSummary(data.summary);
       } else {
         setError('Failed to load database information');
       }
-    } catch {
+    } catch (error) {
+      console.error('Connection check error:', error);
       setError('Failed to connect to database');
     } finally {
       setIsLoading(false);
@@ -48,18 +58,22 @@ export default function DashboardPage() {
     try {
       const response = await fetch('/api/tables');
       if (response.status === 401) {
+        console.log('Session expired during table load, redirecting to connect page');
         router.push('/connect');
         return;
       }
       if (response.ok) {
         const data = await response.json();
         setTables(data.tables);
+        setTableColumns(data.tableColumns);
+        setSummary(data.summary);
         setError('');
       } else {
         const errorData = await response.json();
         setError(errorData.error || 'Failed to load tables');
       }
-    } catch {
+    } catch (error) {
+      console.error('Load tables error:', error);
       setError('Failed to load tables');
     } finally {
       setIsLoading(false);
@@ -92,6 +106,50 @@ export default function DashboardPage() {
       }
     } catch {
       setError('Query failed');
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleViewTable = async (table: TableInfo) => {
+    setSelectedTable(table);
+    setIsExecuting(true);
+    setError('');
+    
+    try {
+      console.log('Viewing table:', table.table_schema, table.table_name);
+      
+      const response = await fetch('/api/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          sql: `SELECT * FROM ${table.table_schema}.${table.table_name} LIMIT 100` 
+        }),
+      });
+
+      console.log('Table view response status:', response.status);
+
+      if (response.status === 401) {
+        console.log('Session expired during table view, redirecting to connect');
+        router.push('/connect');
+        return;
+      }
+
+      if (response.ok) {
+        const result = await response.json();
+        setTableData(result);
+        console.log('Table data loaded successfully');
+      } else {
+        const errorData = await response.json();
+        const errorMessage = errorData.error || 'Failed to load table data';
+        console.error('Table view error:', errorMessage);
+        setError(errorMessage);
+        // Don't redirect on query errors, just show the error
+      }
+    } catch (error) {
+      console.error('Table view exception:', error);
+      setError('Failed to load table data');
+      // Don't redirect on exceptions, just show the error
     } finally {
       setIsExecuting(false);
     }
@@ -161,7 +219,8 @@ export default function DashboardPage() {
         <div className="max-w-7xl mx-auto px-4">
           <nav className="flex space-x-8">
             {[
-              { id: 'tables', label: 'Tables', icon: Table },
+              { id: 'tables', label: 'Database Overview', icon: Table },
+              { id: 'relationships', label: 'Relationships', icon: Link },
               { id: 'query', label: 'SQL Query', icon: Code },
               { id: 'ai', label: 'AI Assistant', icon: MessageSquare },
             ].map((tab) => {
@@ -198,27 +257,60 @@ export default function DashboardPage() {
 
         {activeTab === 'tables' && (
           <div>
-            <h2 className="text-lg font-medium text-gray-900 mb-4">Database Tables</h2>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {tables.map((table: Record<string, unknown>) => (
-                <div
-                  key={`${table.table_schema}.${table.table_name}`}
-                  className="bg-white p-4 rounded-lg shadow border border-gray-200"
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <h3 className="font-medium text-gray-900">{String(table.table_name)}</h3>
-                    <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded">
-                      {String(table.table_schema)}
-                    </span>
-                  </div>
-                  <div className="text-sm text-gray-600">
-                    <p>{String(table.column_count)} columns</p>
-                    <p>{Number(table.row_count).toLocaleString()} rows</p>
+            {selectedTable ? (
+              <div>
+                <div className="flex items-center gap-3 mb-6">
+                  <button
+                    onClick={() => setSelectedTable(null)}
+                    className="flex items-center gap-2 px-3 py-2 text-sm bg-gray-100 hover:bg-gray-200 rounded-md"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    Back to Overview
+                  </button>
+                  <div>
+                    <h2 className="text-xl font-semibold text-gray-900">
+                      {selectedTable.table_name}
+                    </h2>
+                    <p className="text-sm text-gray-600">
+                      {selectedTable.table_schema} • {selectedTable.description}
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
+
+                {isExecuting ? (
+                  <div className="flex items-center justify-center py-12">
+                    <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+                    <span className="ml-2 text-gray-600">Loading table data...</span>
+                  </div>
+                ) : tableData ? (
+                  <DataTable
+                    columns={tableData.columns}
+                    rows={tableData.rows}
+                    rowCount={tableData.rowCount}
+                    executionTime={tableData.executionTime}
+                  />
+                ) : (
+                  <div className="text-center py-12 text-gray-500">
+                    No data available for this table
+                  </div>
+                )}
+              </div>
+            ) : (
+              <DatabaseOverview
+                tables={tables}
+                summary={summary}
+                onViewTable={handleViewTable}
+              />
+            )}
           </div>
+        )}
+
+        {activeTab === 'relationships' && (
+          <TableRelationships
+            tables={tables}
+            tableColumns={tableColumns}
+            onViewTable={handleViewTable}
+          />
         )}
 
         {activeTab === 'query' && (

@@ -13,7 +13,19 @@ export interface TableInfo {
   table_schema: string;
   column_count: number;
   row_count: number;
+  category?: TableCategory;
+  description?: string;
+  is_user_table?: boolean;
 }
+
+export type TableCategory = 
+  | 'user_data'           // Your actual application data
+  | 'auth_system'         // Supabase auth tables
+  | 'storage_system'      // Supabase storage tables
+  | 'realtime_system'     // Supabase realtime tables
+  | 'migration_system'    // Database migration tables
+  | 'system'              // Other system tables
+  | 'unknown';            // Uncategorized
 
 export interface ColumnInfo {
   column_name: string;

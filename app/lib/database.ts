@@ -1,61 +1,35 @@
 import { Pool, PoolClient } from 'pg';
 import { DatabaseConnection, QueryResult, TableInfo, ColumnInfo } from '../types/database';
-import { createSession, getSession, deleteSession } from './session';
+import { createSession, getSession, deleteSession, isSessionValid } from './session';
 
 /**
- * Parse PostgreSQL connection string into connection object
- * Supports both standard and URL formats
+ * Parse PostgreSQL connection string
  */
 export function parseConnectionString(connectionString: string): DatabaseConnection {
   try {
-    // Handle URL format (postgresql://user:password@host:port/database)
-    if (connectionString.startsWith('postgresql://') || connectionString.startsWith('postgres://')) {
-      const url = new URL(connectionString);
-      const sslMode = url.searchParams.get('sslmode');
-      
-      // Determine SSL configuration
-      let ssl: boolean | { rejectUnauthorized: boolean } = false;
-      if (sslMode === 'require' || sslMode === 'prefer') {
-        ssl = { rejectUnauthorized: false };
-      } else if (url.hostname.includes('supabase.com') || 
-                 url.hostname.includes('railway.app') || 
-                 url.hostname.includes('heroku.com') ||
-                 url.hostname.includes('aws-0-')) {
-        // Auto-enable SSL for known cloud providers
-        ssl = { rejectUnauthorized: false };
-      }
-
-      return {
-        host: url.hostname,
-        port: parseInt(url.port) || 5432,
-        database: url.pathname.slice(1), // Remove leading slash
-        user: url.username,
-        password: url.password,
-        ssl
-      };
-    }
-
-    // Handle standard format (host=localhost port=5432 dbname=mydb user=myuser password=mypass)
-    const params = new URLSearchParams(connectionString);
+    const url = new URL(connectionString);
+    const params = url.searchParams;
+    
+    // Handle SSL configuration
     const sslMode = params.get('sslmode');
     
     let ssl: boolean | { rejectUnauthorized: boolean } = false;
     if (sslMode === 'require' || sslMode === 'prefer') {
       ssl = { rejectUnauthorized: false };
-    } else if (params.get('host')?.includes('supabase.com') || 
-               params.get('host')?.includes('railway.app') || 
-               params.get('host')?.includes('heroku.com') ||
-               params.get('host')?.includes('aws-0-')) {
+    } else if (url.hostname.includes('supabase.com') || 
+               url.hostname.includes('railway.app') || 
+               url.hostname.includes('heroku.com') ||
+               url.hostname.includes('aws-0-')) {
       // Auto-enable SSL for known cloud providers
       ssl = { rejectUnauthorized: false };
     }
 
     return {
-      host: params.get('host') || 'localhost',
-      port: parseInt(params.get('port') || '5432'),
-      database: params.get('dbname') || params.get('database') || '',
-      user: params.get('user') || '',
-      password: params.get('password') || '',
+      host: url.hostname,
+      port: parseInt(url.port) || 5432,
+      database: url.pathname.slice(1), // Remove leading slash
+      user: url.username,
+      password: url.password,
       ssl
     };
   } catch (error) {
@@ -108,6 +82,7 @@ export async function validateConnection(connectionString: string): Promise<bool
  */
 export async function initializeConnection(connectionString: string, sessionId: string): Promise<void> {
   try {
+    console.log(`Initializing connection for session: ${sessionId}`);
     const config = parseConnectionString(connectionString);
     
     console.log('Initializing connection pool with config:', {
@@ -127,53 +102,60 @@ export async function initializeConnection(connectionString: string, sessionId: 
       ssl: config.ssl || false
     });
 
+    console.log(`Testing connection for session: ${sessionId}`);
     // Test connection
     const client = await connectionPool.connect();
     await client.query('SELECT 1');
     client.release();
+    console.log(`Connection test successful for session: ${sessionId}`);
 
     // Store in session
+    console.log(`Storing connection in session: ${sessionId}`);
     createSession(sessionId, connectionString, connectionPool);
+    console.log(`Connection initialization completed for session: ${sessionId}`);
   } catch (error) {
+    console.error(`Connection initialization failed for session ${sessionId}:`, error);
     throw new Error(`Failed to initialize database connection: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
 
 /**
- * Check if database is connected for a session
+ * Check if database is connected
  */
 export function isConnected(sessionId: string): boolean {
-  return getSession(sessionId) !== null;
+  return isSessionValid(sessionId);
 }
 
 /**
- * Get database client from pool for a session
+ * Get database client
  */
 export async function getClient(sessionId: string): Promise<PoolClient> {
   const session = getSession(sessionId);
   if (!session) {
-    throw new Error('Database connection not initialized');
+    throw new Error('Database connection not initialized or session expired');
   }
-  return await session.connectionPool.connect();
+  
+  try {
+    return await session.connectionPool.connect();
+  } catch (error) {
+    console.error('Error getting database client:', error);
+    // Don't clear the session on connection errors, just throw the error
+    throw new Error(`Database connection error: ${error instanceof Error ? error.message : 'Unknown error'}`);
+  }
 }
 
 /**
- * Execute SQL query safely
+ * Execute SQL query
  */
 export async function executeQuery(sql: string, params: unknown[] = [], sessionId: string): Promise<QueryResult> {
   const startTime = Date.now();
-  const client = await getClient(sessionId);
+  let client: PoolClient | null = null;
   
   try {
-    // Basic SQL injection prevention - only allow SELECT queries
-    const trimmedSql = sql.trim().toLowerCase();
-    if (!trimmedSql.startsWith('select ')) {
-      throw new Error('Only SELECT queries are allowed for security reasons');
-    }
-
+    client = await getClient(sessionId);
     const result = await client.query(sql, params);
     const executionTime = Date.now() - startTime;
-
+    
     return {
       columns: result.fields.map(field => field.name),
       rows: result.rows,
@@ -181,14 +163,21 @@ export async function executeQuery(sql: string, params: unknown[] = [], sessionI
       executionTime
     };
   } catch (error) {
-    throw new Error(`Query execution failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    console.error('Query execution error:', error);
+    throw error;
   } finally {
-    client.release();
+    if (client) {
+      try {
+        client.release();
+      } catch (releaseError) {
+        console.error('Error releasing client:', releaseError);
+      }
+    }
   }
 }
 
 /**
- * Get list of all tables with their schemas
+ * Get all tables in the database
  */
 export async function getTables(sessionId: string): Promise<TableInfo[]> {
   const sql = `
@@ -196,28 +185,47 @@ export async function getTables(sessionId: string): Promise<TableInfo[]> {
       t.table_name,
       t.table_schema,
       COUNT(c.column_name) as column_count,
-      COALESCE(pg_total_relation_size(quote_ident(t.table_schema)||'.'||quote_ident(t.table_name)), 0) as row_count
+      COALESCE(pg_total_relation_size(quote_ident(t.table_schema)||'.'||quote_ident(t.table_name)), 0) as table_size
     FROM information_schema.tables t
     LEFT JOIN information_schema.columns c 
       ON t.table_name = c.table_name 
       AND t.table_schema = c.table_schema
     WHERE t.table_schema NOT IN ('information_schema', 'pg_catalog')
-      AND t.table_type = 'BASE TABLE'
     GROUP BY t.table_name, t.table_schema
     ORDER BY t.table_schema, t.table_name
   `;
-
+  
   const result = await executeQuery(sql, [], sessionId);
-  return result.rows.map(row => ({
-    table_name: row.table_name as string,
-    table_schema: row.table_schema as string,
-    column_count: parseInt(row.column_count as string),
-    row_count: parseInt(row.row_count as string)
-  }));
+  
+  // Get row counts for each table
+  const tablesWithRowCounts = await Promise.all(
+    result.rows.map(async (row: any) => {
+      try {
+        const countSql = `SELECT COUNT(*) as row_count FROM ${row.table_schema}.${row.table_name}`;
+        const countResult = await executeQuery(countSql, [], sessionId);
+        return {
+          table_name: row.table_name as string,
+          table_schema: row.table_schema as string,
+          column_count: parseInt(row.column_count as string),
+          row_count: parseInt(countResult.rows[0].row_count as string)
+        };
+      } catch (error) {
+        console.error(`Failed to get row count for ${row.table_schema}.${row.table_name}:`, error);
+        return {
+          table_name: row.table_name as string,
+          table_schema: row.table_schema as string,
+          column_count: parseInt(row.column_count as string),
+          row_count: 0
+        };
+      }
+    })
+  );
+  
+  return tablesWithRowCounts;
 }
 
 /**
- * Get column information for a specific table
+ * Get columns for a specific table
  */
 export async function getTableColumns(schema: string, tableName: string, sessionId: string): Promise<ColumnInfo[]> {
   const sql = `
@@ -231,19 +239,20 @@ export async function getTableColumns(schema: string, tableName: string, session
     WHERE table_schema = $1 AND table_name = $2
     ORDER BY ordinal_position
   `;
-
+  
   const result = await executeQuery(sql, [schema, tableName], sessionId);
-  return result.rows.map(row => ({
-    column_name: row.column_name as string,
-    data_type: row.data_type as string,
-    is_nullable: row.is_nullable as string,
-    column_default: row.column_default as string | null,
-    character_maximum_length: (row.character_maximum_length as number | null) ?? null
+  
+  return result.rows.map((row: any) => ({
+    column_name: row.column_name,
+    data_type: row.data_type,
+    is_nullable: row.is_nullable,
+    column_default: row.column_default,
+    character_maximum_length: row.character_maximum_length as number | null
   }));
 }
 
 /**
- * Get sample data from a table
+ * Get table data with limit
  */
 export async function getTableData(schema: string, tableName: string, limit: number = 100, sessionId: string): Promise<QueryResult> {
   const sql = `SELECT * FROM ${schema}.${tableName} LIMIT $1`;
@@ -251,7 +260,7 @@ export async function getTableData(schema: string, tableName: string, limit: num
 }
 
 /**
- * Close database connection pool for a session
+ * Close database connection
  */
 export async function closeConnection(sessionId: string): Promise<void> {
   deleteSession(sessionId);

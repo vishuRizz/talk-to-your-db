@@ -6,11 +6,10 @@ import { cookies } from 'next/headers';
 
 /**
  * POST /api/ai
- * Converts natural language question to SQL and executes it
+ * Generate and execute SQL from natural language question
  */
 export async function POST(request: NextRequest) {
   try {
-    // Get session ID from cookies
     const cookieStore = await cookies();
     const sessionId = cookieStore.get('db-session')?.value;
 
@@ -23,17 +22,15 @@ export async function POST(request: NextRequest) {
 
     const { question } = await request.json();
 
-    if (!question) {
+    if (!question || typeof question !== 'string') {
       return NextResponse.json(
         { error: 'Question is required' },
         { status: 400 }
       );
     }
 
-    // Get database schema for context
+    // Get database schema information
     const tables = await getTables(sessionId);
-    
-    // Get column information for each table
     const tableColumns: Record<string, ColumnInfo[]> = {};
     
     for (const table of tables) {
@@ -60,11 +57,24 @@ export async function POST(request: NextRequest) {
     // Execute the generated SQL
     const queryResult = await executeQuery(aiResponse.sql, [], sessionId);
 
-    return NextResponse.json({
+    // Create response with session refresh
+    const response = NextResponse.json({
       question,
       aiResponse,
       queryResult
     });
+
+    // Refresh session cookie to extend lifetime
+    if (sessionId) {
+      response.cookies.set('db-session', sessionId, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+        maxAge: 24 * 60 * 60 // 24 hours in seconds
+      });
+    }
+
+    return response;
 
   } catch (error) {
     console.error('AI query error:', error);
@@ -78,7 +88,7 @@ export async function POST(request: NextRequest) {
     }
     
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'Failed to process AI query' },
+      { error: 'Failed to process AI query' },
       { status: 500 }
     );
   }
