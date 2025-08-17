@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { generateSQLFromQuestion, validateGeneratedSQL } from '../../lib/openai';
+import { generateSQLFromQuestion } from '../../lib/openai';
+import { validateGeneratedSQL } from '../../lib/ai-providers';
 import { getTables, getTableColumns, executeQuery, isConnected } from '../../lib/database';
 import { ColumnInfo } from '../../types/database';
 import { cookies } from 'next/headers';

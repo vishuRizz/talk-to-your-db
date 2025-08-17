@@ -182,16 +182,24 @@ function extractSQLFromResponse(response: string): string {
 export function validateGeneratedSQL(sql: string): boolean {
   const trimmedSql = sql.trim().toLowerCase();
   
+  console.log('🔍 AI Providers - Validating SQL:', trimmedSql);
+  
   // Must start with SELECT
   if (!trimmedSql.startsWith('select')) {
+    console.log('❌ AI Providers - SQL validation failed: Not a SELECT query');
     return false;
   }
 
-  // Block dangerous keywords
+  // Block dangerous keywords (only the most dangerous ones)
   const dangerousKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate', 'exec', 'execute'];
-  if (dangerousKeywords.some(keyword => trimmedSql.includes(keyword))) {
-    return false;
+  
+  for (const keyword of dangerousKeywords) {
+    if (trimmedSql.includes(keyword)) {
+      console.log(`❌ AI Providers - SQL validation failed: Contains dangerous keyword '${keyword}'`);
+      return false;
+    }
   }
 
+  console.log('✅ AI Providers - SQL validation passed');
   return true;
 }

@@ -9,6 +9,7 @@ import DatabaseOverview from '../components/DatabaseOverview';
 import TableExplorer from '../components/TableExplorer';
 import EnhancedRelationshipGraph from '../components/EnhancedRelationshipGraph';
 import DatabaseAnalytics from '../components/DatabaseAnalytics';
+import EnhancedQueryEditor from '../components/EnhancedQueryEditor';
 import { QueryResult, TableInfo } from '../types/database';
 
 export default function DashboardPage() {
@@ -107,8 +108,11 @@ export default function DashboardPage() {
     }
   };
 
-  const executeCustomQuery = async () => {
-    if (!customQuery.trim()) return;
+  const executeCustomQuery = async (sql?: string): Promise<QueryResult> => {
+    const queryToExecute = sql || customQuery;
+    if (!queryToExecute.trim()) {
+      throw new Error('No query provided');
+    }
     
     setIsExecuting(true);
     setError('');
@@ -116,23 +120,31 @@ export default function DashboardPage() {
       const response = await fetch('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sql: customQuery }),
+        body: JSON.stringify({ sql: queryToExecute }),
       });
 
       if (response.status === 401) {
         router.push('/connect');
-        return;
+        throw new Error('Session expired');
       }
 
       if (response.ok) {
         const result = await response.json();
         setQueryResult(result);
+        if (!sql) {
+          setCustomQuery(queryToExecute);
+        }
+        return result;
       } else {
         const errorData = await response.json();
-        setError(errorData.error || 'Query failed');
+        const errorMessage = errorData.error || 'Query failed';
+        setError(errorMessage);
+        throw new Error(errorMessage);
       }
-    } catch {
-      setError('Query failed');
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Query failed';
+      setError(errorMessage);
+      throw error;
     } finally {
       setIsExecuting(false);
     }
@@ -345,47 +357,15 @@ export default function DashboardPage() {
           <div className="space-y-6">
             <div className="text-center mb-8">
               <h2 className="text-3xl font-bold text-gray-900 mb-2">SQL Query Editor</h2>
-              <p className="text-gray-600">Execute custom SQL queries on your database</p>
+              <p className="text-gray-600">Execute custom SQL queries with intelligent suggestions</p>
             </div>
-            <div className="bg-white rounded-xl shadow-lg border border-gray-200 p-6">
-              <div className="space-y-4">
-                <textarea
-                  value={customQuery}
-                  onChange={(e) => setCustomQuery(e.target.value)}
-                  placeholder="Enter your SELECT query here..."
-                  className="w-full h-32 px-4 py-3 border border-gray-300 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm resize-none"
-                />
-                <button
-                  onClick={executeCustomQuery}
-                  disabled={isExecuting || !customQuery.trim()}
-                  className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                >
-                  {isExecuting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Executing...
-                    </>
-                  ) : (
-                    <>
-                      <Code className="w-4 h-4" />
-                      Execute Query
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {queryResult && (
-                <div className="mt-8">
-                  <h3 className="text-xl font-semibold text-gray-900 mb-4">Query Results</h3>
-                  <DataTable
-                    columns={queryResult.columns}
-                    rows={queryResult.rows}
-                    rowCount={queryResult.rowCount}
-                    executionTime={queryResult.executionTime}
-                  />
-                </div>
-              )}
-            </div>
+            <EnhancedQueryEditor
+              tables={tables}
+              tableColumns={tableColumns}
+              onExecuteQuery={executeCustomQuery}
+              isExecuting={isExecuting}
+              queryResult={queryResult}
+            />
           </div>
         )}
 

@@ -106,12 +106,15 @@ Provide a brief explanation of what this query does:`;
 export function validateGeneratedSQL(sql: string): boolean {
   const trimmedSql = sql.trim().toLowerCase();
   
+  console.log('🔍 Validating SQL:', trimmedSql);
+  
   // Only allow SELECT queries
   if (!trimmedSql.startsWith('select ')) {
+    console.log('❌ SQL validation failed: Not a SELECT query');
     return false;
   }
 
-  // Block potentially dangerous keywords
+  // Block potentially dangerous keywords (only the most dangerous ones)
   const dangerousKeywords = [
     'drop', 'delete', 'update', 'insert', 'create', 'alter', 'truncate',
     'grant', 'revoke', 'execute', 'copy', 'backup', 'restore'
@@ -119,9 +122,11 @@ export function validateGeneratedSQL(sql: string): boolean {
 
   for (const keyword of dangerousKeywords) {
     if (trimmedSql.includes(keyword)) {
+      console.log(`❌ SQL validation failed: Contains dangerous keyword '${keyword}'`);
       return false;
     }
   }
 
+  console.log('✅ SQL validation passed');
   return true;
 }

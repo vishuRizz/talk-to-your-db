@@ -17,7 +17,7 @@ const MAX_SESSIONS = 100; // Maximum number of sessions to keep in memory
 let cleanupRunning = false;
 
 export function createSession(sessionId: string, connectionString: string, connectionPool: Pool): void {
-  console.log(`Creating session: ${sessionId}, current sessions: ${sessions.size}`);
+  console.log(`🔄 Creating session: ${sessionId}, current sessions: ${sessions.size}`);
 
   // Only clean up if we're at capacity
   if (sessions.size >= MAX_SESSIONS) {
@@ -32,7 +32,8 @@ export function createSession(sessionId: string, connectionString: string, conne
     accessCount: 0,
     isPersistent: true
   });
-  console.log(`Session created: ${sessionId}, total sessions: ${sessions.size}`);
+  console.log(`✅ Session created: ${sessionId}, total sessions: ${sessions.size}`);
+  console.log(`📋 All session IDs after creation: ${Array.from(sessions.keys()).join(', ')}`);
 }
 
 export function getSession(sessionId: string): { connectionPool: Pool; connectionString: string } | null {
@@ -139,9 +140,13 @@ export function getSessionInfo(): { totalSessions: number; sessions: Array<{ id:
 }
 
 export function isSessionValid(sessionId: string): boolean {
+  console.log(`🔍 Validating session: ${sessionId}`);
+  console.log(`📊 Total sessions in memory: ${sessions.size}`);
+  console.log(`📋 Available session IDs: ${Array.from(sessions.keys()).join(', ')}`);
+  
   const session = sessions.get(sessionId);
   if (!session) {
-    console.log(`Session validation failed - session not found: ${sessionId}`);
+    console.log(`❌ Session validation failed - session not found: ${sessionId}`);
     return false;
   }
   
@@ -149,9 +154,9 @@ export function isSessionValid(sessionId: string): boolean {
   const isValid = sessionAge <= SESSION_TIMEOUT;
   
   if (!isValid) {
-    console.log(`Session validation failed - session expired: ${sessionId}, age: ${sessionAge}ms`);
+    console.log(`❌ Session validation failed - session expired: ${sessionId}, age: ${sessionAge}ms`);
   } else {
-    console.log(`Session validation successful: ${sessionId}, age: ${sessionAge}ms`);
+    console.log(`✅ Session validation successful: ${sessionId}, age: ${sessionAge}ms`);
   }
   return isValid;
 }
