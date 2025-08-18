@@ -6,10 +6,10 @@ export default function ConnectPage() {
       <div className="max-w-4xl mx-auto px-4">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-gray-900 mb-2">
-            PostgreSQL Database Analyzer
+            Database Analyzer
           </h1>
           <p className="text-gray-600">
-            Connect to your PostgreSQL database and start analyzing your data with AI
+            Connect to your PostgreSQL or MongoDB database and start analyzing your data with AI
           </p>
         </div>
         

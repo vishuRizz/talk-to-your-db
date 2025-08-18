@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { generateSQLFromQuestion } from '../../lib/openai';
-import { validateGeneratedSQL } from '../../lib/ai-providers';
+import { generateSQLWithAI, validateGeneratedSQL } from '../../lib/ai-providers';
 import { getTables, getTableColumns, executeQuery, isConnected } from '../../lib/database';
+import { getMongoCollections, getMongoCollectionStructure, executeMongoQuery } from '../../lib/mongodb';
 import { ColumnInfo } from '../../types/database';
 import { cookies } from 'next/headers';
-import { refreshSession } from '../../lib/session';
+import { refreshSession, getSession } from '../../lib/session';
 
 /**
  * POST /api/ai
@@ -38,33 +38,72 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get database schema information
-    const tables = await getTables(sessionId);
-    const tableColumns: Record<string, ColumnInfo[]> = {};
+    // Get session to determine database type
+    const session = getSession(sessionId);
+    if (!session) {
+      return NextResponse.json(
+        { error: 'Session not found' },
+        { status: 401 }
+      );
+    }
+
+    // Get database schema information based on database type
+    let tables;
+    let tableColumns: Record<string, ColumnInfo[]> = {};
     
-    for (const table of tables) {
-      try {
-        const columns = await getTableColumns(table.table_schema, table.table_name, sessionId);
-        tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
-      } catch (error) {
-        console.error(`Failed to get columns for ${table.table_schema}.${table.table_name}:`, error);
-        tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+    if (session.databaseType === 'mongodb') {
+      console.log('AI API - Loading MongoDB collections');
+      tables = await getMongoCollections(sessionId);
+      
+      // Get collection structure for MongoDB
+      for (const table of tables) {
+        try {
+          const columns = await getMongoCollectionStructure(table.table_name, sessionId);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
+        } catch (error) {
+          console.error(`Failed to get structure for collection ${table.table_name}:`, error);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+        }
+      }
+    } else {
+      console.log('AI API - Loading PostgreSQL tables');
+      tables = await getTables(sessionId);
+      
+      // Get column information for PostgreSQL tables
+      for (const table of tables) {
+        try {
+          const columns = await getTableColumns(table.table_schema, table.table_name, sessionId);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
+        } catch (error) {
+          console.error(`Failed to get columns for ${table.table_schema}.${table.table_name}:`, error);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+        }
       }
     }
 
-    // Generate SQL from question
-    const aiResponse = await generateSQLFromQuestion(question, tables, tableColumns);
+    // Generate query from question using Mistral AI only
+    const aiResponse = await generateSQLWithAI(question, tables, tableColumns, {
+      provider: 'mistral',
+      mistralApiKey: process.env.MISTRAL_API_KEY
+    });
 
-    // Validate generated SQL
+    // Validate generated query
     if (!validateGeneratedSQL(aiResponse.sql)) {
       return NextResponse.json(
-        { error: 'Generated SQL query is not safe to execute' },
+        { error: 'Generated query is not safe to execute' },
         { status: 400 }
       );
     }
 
-    // Execute the generated SQL
-    const queryResult = await executeQuery(aiResponse.sql, [], sessionId);
+    // Execute the generated query based on database type
+    let queryResult;
+    if (session.databaseType === 'mongodb') {
+      console.log('AI API - Executing MongoDB query');
+      queryResult = await executeMongoQuery(aiResponse.sql, sessionId);
+    } else {
+      console.log('AI API - Executing PostgreSQL query');
+      queryResult = await executeQuery(aiResponse.sql, [], sessionId);
+    }
 
     // Create response with session refresh
     const response = NextResponse.json({

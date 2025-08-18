@@ -1,3 +1,6 @@
+// Database types
+export type DatabaseType = 'postgresql' | 'mongodb';
+
 // Database connection and query types
 export interface DatabaseConnection {
   host: string;
@@ -6,6 +9,7 @@ export interface DatabaseConnection {
   user: string;
   password: string;
   ssl?: boolean | { rejectUnauthorized: boolean };
+  type?: DatabaseType;
 }
 
 export interface TableInfo {

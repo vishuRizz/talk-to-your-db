@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateConnection, initializeConnection } from '../../lib/database';
+import { validateMongoConnection, initializeMongoConnection } from '../../lib/mongodb';
 import { cookies } from 'next/headers';
+import { DatabaseType } from '../../types/database';
 
 /**
  * POST /api/connect
@@ -8,7 +10,7 @@ import { cookies } from 'next/headers';
  */
 export async function POST(request: NextRequest) {
   try {
-    const { connectionString } = await request.json();
+    const { connectionString, databaseType = 'postgresql' } = await request.json();
 
     if (!connectionString) {
       return NextResponse.json(
@@ -17,28 +19,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log('Validating connection string...');
-    // Validate connection string format and test connection
-    const isValid = await validateConnection(connectionString);
+    console.log(`Validating ${databaseType} connection string...`);
     
-    if (!isValid) {
-      console.log('Connection validation failed');
-      return NextResponse.json(
-        { error: 'Invalid connection string or unable to connect to database' },
-        { status: 400 }
-      );
-    }
-
-    console.log('Connection validation successful');
-
     // Generate session ID
     const sessionId = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
     console.log('Generated session ID:', sessionId);
 
-    console.log('Initializing connection...');
-    // Initialize connection pool
-    await initializeConnection(connectionString, sessionId);
-    console.log('Connection initialized for session:', sessionId);
+    console.log(`Initializing ${databaseType} connection...`);
+    // Initialize connection based on database type (validation is done during initialization)
+    if (databaseType === 'mongodb') {
+      await initializeMongoConnection(connectionString, sessionId);
+    } else {
+      await initializeConnection(connectionString, sessionId);
+    }
+    console.log(`${databaseType} connection initialized for session:`, sessionId);
 
     // Store connection info in session (in production, use proper session management)
     // For now, we'll use a simple approach - in production, use Redis or database sessions

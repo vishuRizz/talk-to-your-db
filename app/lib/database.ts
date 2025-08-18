@@ -123,7 +123,18 @@ export async function initializeConnection(connectionString: string, sessionId: 
  * Check if database is connected
  */
 export function isConnected(sessionId: string): boolean {
-  return isSessionValid(sessionId);
+  const session = getSession(sessionId);
+  if (!session) {
+    return false;
+  }
+  
+  // For MongoDB, we just need to check if the session exists
+  // For PostgreSQL, we need to check if the connection pool exists
+  if (session.databaseType === 'mongodb') {
+    return session.mongoClient !== undefined;
+  } else {
+    return session.connectionPool !== undefined;
+  }
 }
 
 /**
@@ -134,8 +145,8 @@ export async function getClient(sessionId: string): Promise<PoolClient> {
   refreshSession(sessionId);
   
   const session = getSession(sessionId);
-  if (!session) {
-    throw new Error('Database connection not initialized or session expired');
+  if (!session || !session.connectionPool) {
+    throw new Error('PostgreSQL connection not initialized or session expired');
   }
   
   try {

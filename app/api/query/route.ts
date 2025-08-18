@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, isConnected } from '../../lib/database';
+import { executeMongoQuery } from '../../lib/mongodb';
 import { cookies } from 'next/headers';
-import { refreshSession } from '../../lib/session';
+import { refreshSession, getSession } from '../../lib/session';
 
 /**
  * POST /api/query
@@ -25,28 +26,49 @@ export async function POST(request: NextRequest) {
     refreshSession(sessionId);
 
     const { sql, params = [] } = await request.json();
-    console.log('Query endpoint - Executing SQL:', sql);
+    console.log('Query endpoint - Executing query:', sql);
 
-    // Basic SQL injection prevention - only allow SELECT queries
-    const trimmedSql = sql.trim().toLowerCase();
-    if (!trimmedSql.startsWith('select')) {
+    // Get session to determine database type
+    const session = getSession(sessionId);
+    if (!session) {
       return NextResponse.json(
-        { error: 'Only SELECT queries are allowed for security reasons.' },
-        { status: 400 }
+        { error: 'Session not found' },
+        { status: 401 }
       );
     }
 
-    // Block dangerous keywords
-    const dangerousKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate'];
-    if (dangerousKeywords.some(keyword => trimmedSql.includes(keyword))) {
-      return NextResponse.json(
-        { error: 'Query contains forbidden keywords for security reasons.' },
-        { status: 400 }
-      );
-    }
+    let result;
+    
+    if (session.databaseType === 'mongodb') {
+      console.log('Query endpoint - Executing MongoDB query');
+      // For MongoDB, we'll need to parse the query differently
+      // For now, let's use a simple approach
+      result = await executeMongoQuery(sql, sessionId);
+    } else {
+      console.log('Query endpoint - Executing PostgreSQL query');
+      
+      // Basic SQL injection prevention - only allow SELECT queries
+      const trimmedSql = sql.trim().toLowerCase();
+      if (!trimmedSql.startsWith('select')) {
+        return NextResponse.json(
+          { error: 'Only SELECT queries are allowed for security reasons.' },
+          { status: 400 }
+        );
+      }
 
-    console.log('Query endpoint - SQL validation passed, executing query...');
-    const result = await executeQuery(sql, params, sessionId);
+      // Block dangerous keywords
+      const dangerousKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate'];
+      if (dangerousKeywords.some(keyword => trimmedSql.includes(keyword))) {
+        return NextResponse.json(
+          { error: 'Query contains forbidden keywords for security reasons.' },
+          { status: 400 }
+        );
+      }
+
+      console.log('Query endpoint - SQL validation passed, executing query...');
+      result = await executeQuery(sql, params, sessionId);
+    }
+    
     console.log('Query endpoint - Query executed successfully');
 
     const response = NextResponse.json(result);

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTables, getTableColumns, isConnected } from '../../lib/database';
+import { getMongoCollections, getMongoCollectionStructure } from '../../lib/mongodb';
 import { categorizeTables } from '../../lib/table-categorizer';
 import { cookies } from 'next/headers';
 import { ColumnInfo } from '../../types/database';
-import { refreshSession } from '../../lib/session';
+import { refreshSession, getSession } from '../../lib/session';
 
 export async function GET(request: NextRequest) {
   try {
@@ -22,20 +23,50 @@ export async function GET(request: NextRequest) {
     refreshSession(sessionId);
 
     console.log('Tables API - Loading tables for session:', sessionId);
-    const tables = await getTables(sessionId);
-    const categorizedTables = categorizeTables(tables);
-
-    // Get column information for all tables
-    const tableColumns: Record<string, ColumnInfo[]> = {};
-    for (const table of categorizedTables) {
-      try {
-        const columns = await getTableColumns(table.table_schema, table.table_name, sessionId);
-        tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
-      } catch (error) {
-        console.error(`Failed to get columns for ${table.table_schema}.${table.table_name}:`, error);
-        tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+    
+    // Get session to determine database type
+    const session = getSession(sessionId);
+    if (!session) {
+      return NextResponse.json(
+        { error: 'Session not found' },
+        { status: 401 }
+      );
+    }
+    
+    let tables;
+    let tableColumns: Record<string, ColumnInfo[]> = {};
+    
+    if (session.databaseType === 'mongodb') {
+      console.log('Tables API - Loading MongoDB collections');
+      tables = await getMongoCollections(sessionId);
+      
+      // Get collection structure for MongoDB
+      for (const table of tables) {
+        try {
+          const columns = await getMongoCollectionStructure(table.table_name, sessionId);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
+        } catch (error) {
+          console.error(`Failed to get structure for collection ${table.table_name}:`, error);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+        }
+      }
+    } else {
+      console.log('Tables API - Loading PostgreSQL tables');
+      tables = await getTables(sessionId);
+      
+      // Get column information for PostgreSQL tables
+      for (const table of tables) {
+        try {
+          const columns = await getTableColumns(table.table_schema, table.table_name, sessionId);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = columns;
+        } catch (error) {
+          console.error(`Failed to get columns for ${table.table_schema}.${table.table_name}:`, error);
+          tableColumns[`${table.table_schema}.${table.table_name}`] = [];
+        }
       }
     }
+    
+    const categorizedTables = categorizeTables(tables);
 
     // Group tables by category
     const tablesByCategory = categorizedTables.reduce((acc, table) => {

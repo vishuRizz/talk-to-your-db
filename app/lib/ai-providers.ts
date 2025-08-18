@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 
-export type AIProvider = 'openai' | 'mistral';
+export type AIProvider = 'mistral'; // OpenAI locked - only Mistral available
 
 export interface AIResponse {
   sql: string;
@@ -56,11 +56,12 @@ export async function generateSQLWithAI(
 ): Promise<AIResponse> {
   const { provider, openaiApiKey, mistralApiKey } = config;
 
-  if (provider === 'openai' && !openaiApiKey) {
-    throw new Error('OpenAI API key is required');
+  // OpenAI is locked - only Mistral available
+  if (provider !== 'mistral') {
+    throw new Error('Only Mistral AI is available. OpenAI has been locked.');
   }
 
-  if (provider === 'mistral' && !mistralApiKey) {
+  if (!mistralApiKey) {
     throw new Error('Mistral API key is required');
   }
 
@@ -93,63 +94,33 @@ Requirements:
 Generate the SQL query:`;
 
   try {
-    if (provider === 'openai') {
-      const openai = createOpenAIClient(openaiApiKey!);
-      const completion = await openai.chat.completions.create({
-        model: 'gpt-3.5-turbo',
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a SQL expert. Generate only SELECT queries with explanations.'
-          },
-          {
-            role: 'user',
-            content: prompt
-          }
-        ],
-        temperature: 0.1,
-        max_tokens: 500,
-      });
+    // Only Mistral is available - OpenAI is locked
+    const mistral = createMistralClient(mistralApiKey!);
+    const completion = await mistral.chat.completions.create({
+      model: 'mistral-medium',
+      messages: [
+        {
+          role: 'system',
+          content: 'You are a SQL expert. Generate only SELECT queries with explanations.'
+        },
+        {
+          role: 'user',
+          content: prompt
+        }
+      ],
+      temperature: 0.1,
+      max_tokens: 500,
+    });
 
-      const response = completion.choices[0]?.message?.content || '';
-      const sql = extractSQLFromResponse(response);
-      
-      return {
-        sql,
-        explanation: response.replace(sql, '').trim(),
-        confidence: 0.9,
-        provider: 'openai'
-      };
-    } else if (provider === 'mistral') {
-      const mistral = createMistralClient(mistralApiKey!);
-      const completion = await mistral.chat.completions.create({
-        model: 'mistral-medium',
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a SQL expert. Generate only SELECT queries with explanations.'
-          },
-          {
-            role: 'user',
-            content: prompt
-          }
-        ],
-        temperature: 0.1,
-        max_tokens: 500,
-      });
-
-      const response = completion.choices[0]?.message?.content || '';
-      const sql = extractSQLFromResponse(response);
-      
-      return {
-        sql,
-        explanation: response.replace(sql, '').trim(),
-        confidence: 0.9,
-        provider: 'mistral'
-      };
-    }
-
-    throw new Error(`Unsupported AI provider: ${provider}`);
+    const response = completion.choices[0]?.message?.content || '';
+    const sql = extractSQLFromResponse(response);
+    
+    return {
+      sql,
+      explanation: response.replace(sql, '').trim(),
+      confidence: 0.9,
+      provider: 'mistral'
+    };
   } catch (error) {
     console.error(`AI API error (${provider}):`, error);
     throw new Error(`Failed to generate SQL with ${provider}: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -182,24 +153,44 @@ function extractSQLFromResponse(response: string): string {
 export function validateGeneratedSQL(sql: string): boolean {
   const trimmedSql = sql.trim().toLowerCase();
   
-  console.log('🔍 AI Providers - Validating SQL:', trimmedSql);
+  console.log('🔍 AI Providers - Validating query:', trimmedSql);
   
-  // Must start with SELECT
-  if (!trimmedSql.startsWith('select')) {
-    console.log('❌ AI Providers - SQL validation failed: Not a SELECT query');
-    return false;
-  }
-
-  // Block dangerous keywords (only the most dangerous ones)
-  const dangerousKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate', 'exec', 'execute'];
-  
-  for (const keyword of dangerousKeywords) {
-    if (trimmedSql.includes(keyword)) {
-      console.log(`❌ AI Providers - SQL validation failed: Contains dangerous keyword '${keyword}'`);
-      return false;
+  // Check if it's a MongoDB query (starts with collection name or db.)
+  if (trimmedSql.includes('.find(') || trimmedSql.includes('db.')) {
+    console.log('🔍 AI Providers - Detected MongoDB query');
+    
+    // Block dangerous MongoDB operations
+    const dangerousMongoKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate', 'remove', 'dropcollection'];
+    
+    for (const keyword of dangerousMongoKeywords) {
+      if (trimmedSql.includes(keyword)) {
+        console.log(`❌ AI Providers - MongoDB validation failed: Contains dangerous keyword '${keyword}'`);
+        return false;
+      }
     }
+    
+    console.log('✅ AI Providers - MongoDB validation passed');
+    return true;
   }
-
-  console.log('✅ AI Providers - SQL validation passed');
-  return true;
+  
+  // Check if it's a SQL query (starts with SELECT)
+  if (trimmedSql.startsWith('select')) {
+    console.log('🔍 AI Providers - Detected SQL query');
+    
+    // Block dangerous SQL keywords
+    const dangerousSqlKeywords = ['drop', 'delete', 'insert', 'update', 'create', 'alter', 'truncate', 'exec', 'execute'];
+    
+    for (const keyword of dangerousSqlKeywords) {
+      if (trimmedSql.includes(keyword)) {
+        console.log(`❌ AI Providers - SQL validation failed: Contains dangerous keyword '${keyword}'`);
+        return false;
+      }
+    }
+    
+    console.log('✅ AI Providers - SQL validation passed');
+    return true;
+  }
+  
+  console.log('❌ AI Providers - Validation failed: Unknown query type');
+  return false;
 }

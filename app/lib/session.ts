@@ -2,8 +2,10 @@ import { Pool } from 'pg';
 import { DatabaseConnection } from '../types/database';
 
 const sessions = new Map<string, {
-  connectionPool: Pool;
+  connectionPool?: Pool;
+  mongoClient?: any; // MongoDB client
   connectionString: string;
+  databaseType: 'postgresql' | 'mongodb';
   lastActivity: number;
   createdAt: number;
   accessCount: number;
@@ -16,36 +18,62 @@ const MAX_SESSIONS = 100; // Maximum number of sessions to keep in memory
 
 let cleanupRunning = false;
 
-export function createSession(sessionId: string, connectionString: string, connectionPool: Pool): void {
-  console.log(`🔄 Creating session: ${sessionId}, current sessions: ${sessions.size}`);
+export function createSession(sessionId: string, connectionString: string, connectionPool?: Pool, mongoClient?: any, databaseType: 'postgresql' | 'mongodb' = 'postgresql'): void {
+  console.log(`🔄 Creating session: ${sessionId}, current sessions: ${sessions.size}, database type: ${databaseType}`);
 
   // Only clean up if we're at capacity
   if (sessions.size >= MAX_SESSIONS) {
     cleanupOldestSessions(Math.floor(MAX_SESSIONS * 0.2));
   }
 
-  sessions.set(sessionId, {
+  const now = Date.now();
+  const sessionData = {
     connectionPool,
+    mongoClient,
     connectionString,
-    lastActivity: Date.now(),
-    createdAt: Date.now(),
+    databaseType,
+    lastActivity: now,
+    createdAt: now,
     accessCount: 0,
     isPersistent: true
+  };
+  
+  console.log(`📊 Session data for ${sessionId}:`, {
+    hasConnectionPool: !!connectionPool,
+    hasMongoClient: !!mongoClient,
+    databaseType,
+    mongoClientType: typeof mongoClient,
+    lastActivity: now,
+    createdAt: now,
+    timestamp: new Date(now).toISOString()
   });
+  
+  sessions.set(sessionId, sessionData);
   console.log(`✅ Session created: ${sessionId}, total sessions: ${sessions.size}`);
   console.log(`📋 All session IDs after creation: ${Array.from(sessions.keys()).join(', ')}`);
 }
 
-export function getSession(sessionId: string): { connectionPool: Pool; connectionString: string } | null {
+export function getSession(sessionId: string): { connectionPool?: Pool; mongoClient?: any; connectionString: string; databaseType: 'postgresql' | 'mongodb' } | null {
+  console.log(`🔍 getSession called for: ${sessionId}`);
+  console.log(`📊 Total sessions before getSession: ${sessions.size}`);
+  console.log(`📋 Available session IDs before getSession: ${Array.from(sessions.keys()).join(', ')}`);
+  
   const session = sessions.get(sessionId);
   if (!session) {
-    console.log(`Session not found: ${sessionId}`);
+    console.log(`❌ Session not found: ${sessionId}`);
     return null;
   }
 
   // Check if session has expired
-  if (Date.now() - session.lastActivity > SESSION_TIMEOUT) {
-    console.log(`Session expired: ${sessionId}`);
+  const now = Date.now();
+  const sessionAge = now - session.lastActivity;
+  console.log(`Session age check: ${sessionId}`);
+  console.log(`  - Current time: ${now} (${new Date(now).toISOString()})`);
+  console.log(`  - Last activity: ${session.lastActivity} (${new Date(session.lastActivity).toISOString()})`);
+  console.log(`  - Session age: ${sessionAge}ms, timeout: ${SESSION_TIMEOUT}ms`);
+  
+  if (sessionAge > SESSION_TIMEOUT) {
+    console.log(`❌ Session expired: ${sessionId}, age: ${sessionAge}ms`);
     deleteSession(sessionId);
     return null;
   }
@@ -53,18 +81,24 @@ export function getSession(sessionId: string): { connectionPool: Pool; connectio
   // Update last activity and access count
   session.lastActivity = Date.now();
   session.accessCount++;
-  console.log(`Session accessed: ${sessionId}, accessCount: ${session.accessCount}`);
+  console.log(`✅ Session accessed: ${sessionId}, accessCount: ${session.accessCount}, database type: ${session.databaseType}`);
+  console.log(`📊 Total sessions after getSession: ${sessions.size}`);
   return session;
 }
 
 export function deleteSession(sessionId: string): void {
   const session = sessions.get(sessionId);
   if (session) {
-    console.log(`Deleting session: ${sessionId}, reason: manual deletion`);
+    console.log(`Deleting session: ${sessionId}, reason: manual deletion, database type: ${session.databaseType}`);
     try {
-      session.connectionPool.end().catch(console.error);
+      if (session.connectionPool) {
+        session.connectionPool.end().catch(console.error);
+      }
+      if (session.mongoClient) {
+        session.mongoClient.close().catch(console.error);
+      }
     } catch (error) {
-      console.error('Error closing connection pool:', error);
+      console.error('Error closing connection:', error);
     }
     sessions.delete(sessionId);
     console.log(`Session deleted: ${sessionId}, remaining sessions: ${sessions.size}`);
@@ -81,6 +115,10 @@ export function cleanupExpiredSessions(): void {
 
   cleanupRunning = true;
   try {
+    console.log('🧹 Starting session cleanup...');
+    console.log(`📊 Total sessions before cleanup: ${sessions.size}`);
+    console.log(`📋 Session IDs before cleanup: ${Array.from(sessions.keys()).join(', ')}`);
+    
     const now = Date.now();
     let cleanedCount = 0;
 
@@ -96,16 +134,19 @@ export function cleanupExpiredSessions(): void {
       }
 
       if (sessionAge > SESSION_TIMEOUT) {
-        console.log(`Cleaning up expired session: ${sessionId}, age: ${sessionAge}ms`);
+        console.log(`🧹 Cleaning up expired session: ${sessionId}, age: ${sessionAge}ms`);
         deleteSession(sessionId);
         cleanedCount++;
       }
     }
 
+    console.log(`📊 Total sessions after cleanup: ${sessions.size}`);
+    console.log(`📋 Session IDs after cleanup: ${Array.from(sessions.keys()).join(', ')}`);
+    
     if (cleanedCount > 0) {
-      console.log(`Cleaned up ${cleanedCount} expired sessions`);
+      console.log(`🧹 Cleaned up ${cleanedCount} expired sessions`);
     } else {
-      console.log('No expired sessions to clean up');
+      console.log('🧹 No expired sessions to clean up');
     }
   } finally {
     cleanupRunning = false;
@@ -157,6 +198,8 @@ export function isSessionValid(sessionId: string): boolean {
     console.log(`❌ Session validation failed - session expired: ${sessionId}, age: ${sessionAge}ms`);
   } else {
     console.log(`✅ Session validation successful: ${sessionId}, age: ${sessionAge}ms`);
+    // Update last activity when session is valid (similar to getSession)
+    session.lastActivity = Date.now();
   }
   return isValid;
 }
@@ -174,13 +217,13 @@ export function refreshSession(sessionId: string): boolean {
   return true;
 }
 
-// Only start cleanup after a delay to prevent immediate clearing
-// Increased delay to 5 minutes and reduced frequency to every 6 hours
-setTimeout(() => {
-  setInterval(() => {
-    if (!cleanupRunning) {
-      console.log('Running scheduled session cleanup...');
-      cleanupExpiredSessions();
-    }
-  }, CLEANUP_INTERVAL);
-}, 5 * 60 * 1000); // Start cleanup after 5 minutes
+// Temporarily disable cleanup to debug session persistence
+// setTimeout(() => {
+//   setInterval(() => {
+//     if (!cleanupRunning) {
+//       console.log('Running scheduled session cleanup...');
+//       cleanupExpiredSessions();
+//     }
+//   }, CLEANUP_INTERVAL);
+// }, 5 * 60 * 1000); // Start cleanup after 5 minutes
+console.log('🧹 Session cleanup temporarily disabled for debugging');

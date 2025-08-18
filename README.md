@@ -1,4 +1,7 @@
 postgresql://postgres.xdiysbhczbixcnzugphh:6eWREcsmcgc3k7t5@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres
+
+mongodb+srv://avi:avi@cluster0.bjgti.mongodb.net/paperless
+
 # PostgreSQL Database Analyzer SaaS
 
 A modern Next.js 14 application that provides a comprehensive PostgreSQL database analysis platform with AI-powered natural language querying capabilities.
