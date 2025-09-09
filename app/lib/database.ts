@@ -111,7 +111,7 @@ export async function initializeConnection(connectionString: string, sessionId: 
 
     // Store in session
     console.log(`Storing connection in session: ${sessionId}`);
-    createSession(sessionId, connectionString, connectionPool);
+    createSession(sessionId, connectionPool, null, connectionString, 'postgresql');
     console.log(`Connection initialization completed for session: ${sessionId}`);
   } catch (error) {
     console.error(`Connection initialization failed for session ${sessionId}:`, error);

@@ -23,19 +23,116 @@ export function parseMongoConnectionString(connectionString: string): DatabaseCo
 }
 
 /**
+ * Validate and suggest fixes for MongoDB connection string
+ */
+export function validateMongoConnectionString(connectionString: string): {
+  isValid: boolean;
+  suggestions: string[];
+  error?: string;
+} {
+  const suggestions: string[] = [];
+  let error: string | undefined;
+
+  try {
+    // Basic format validation
+    if (!connectionString.startsWith('mongodb://') && !connectionString.startsWith('mongodb+srv://')) {
+      return {
+        isValid: false,
+        suggestions: [
+          'Connection string must start with mongodb:// or mongodb+srv://',
+          'Example: mongodb+srv://username:password@cluster.mongodb.net/'
+        ],
+        error: 'Invalid protocol'
+      };
+    }
+
+    // Check for common issues
+    if (connectionString.includes('cluster-main.nd18g.mongodb.net')) {
+      suggestions.push('⚠️  The cluster name "cluster-main" might be incorrect');
+      suggestions.push('💡 Check your MongoDB Atlas dashboard for the correct cluster name');
+      suggestions.push('💡 Cluster names are usually like: "Cluster0", "my-cluster", etc.');
+    }
+
+    // Check if it's an SRV connection string
+    if (connectionString.startsWith('mongodb+srv://')) {
+      suggestions.push('🔍 SRV connection detected - if DNS resolution fails, try the direct connection string');
+      suggestions.push('💡 Get the direct connection string from MongoDB Atlas Connect button');
+    }
+
+    // Check for missing credentials
+    if (connectionString.includes('@') && !connectionString.includes('://') || 
+        connectionString.includes('://') && !connectionString.includes('@')) {
+      suggestions.push('⚠️  Make sure to include username and password in the connection string');
+      suggestions.push('💡 Format: mongodb+srv://username:password@cluster.mongodb.net/');
+    }
+
+    return {
+      isValid: true,
+      suggestions
+    };
+
+  } catch (err) {
+    error = err instanceof Error ? err.message : 'Unknown validation error';
+    return {
+      isValid: false,
+      suggestions: [
+        'Check the connection string format',
+        'Make sure it starts with mongodb:// or mongodb+srv://',
+        'Verify username, password, and cluster name are correct'
+      ],
+      error
+    };
+  }
+}
+
+/**
  * Validate MongoDB connection string and test connection
  */
 export async function validateMongoConnection(connectionString: string): Promise<boolean> {
   try {
     console.log('🔍 Validating MongoDB connection string:', connectionString.substring(0, 20) + '...');
     
+    // First, validate the connection string format
+    const validation = validateMongoConnectionString(connectionString);
+    if (!validation.isValid) {
+      console.error('❌ Connection string validation failed:', validation.error);
+      console.error('💡 Suggestions:');
+      validation.suggestions.forEach(suggestion => console.error('   ', suggestion));
+      return false;
+    }
+    
+    // Show suggestions if any
+    if (validation.suggestions.length > 0) {
+      console.log('💡 Connection string suggestions:');
+      validation.suggestions.forEach(suggestion => console.log('   ', suggestion));
+    }
+    
     // Parse the connection string to extract database name
-    const url = new URL(connectionString);
-    const dbName = url.pathname.slice(1) || 'test'; // Default to 'test' if no database specified
+    let dbName = 'test'; // Default database name
+    let hostname = 'localhost';
+    let port = '27017';
+    
+    try {
+      const url = new URL(connectionString);
+      hostname = url.hostname;
+      port = url.port || '27017';
+      
+      // Handle database name extraction - support URIs without database names
+      const pathname = url.pathname;
+      if (pathname && pathname.length > 1) {
+        dbName = pathname.slice(1); // Remove leading slash
+      } else {
+        // No database specified in URI, we'll use 'admin' for connection testing
+        dbName = 'admin';
+      }
+    } catch (urlError) {
+      console.log('⚠️ Could not parse as URL, using default values');
+      // If URL parsing fails, we'll still try to connect with defaults
+    }
     
     console.log('📊 Database name:', dbName);
-    console.log('🌐 Host:', url.hostname);
-    console.log('🔌 Port:', url.port || '27017');
+    console.log('🌐 Host:', hostname);
+    console.log('🔌 Port:', port);
     
     const client = new MongoClient(connectionString, {
       serverSelectionTimeoutMS: 30000, // Increased timeout
@@ -44,7 +141,12 @@ export async function validateMongoConnection(connectionString: string): Promise
       maxPoolSize: 1,
       minPoolSize: 0,
       retryWrites: true,
-      w: 'majority'
+      w: 'majority',
+      // Add DNS resolution options for better debugging
+      directConnection: false,
+      retryReads: true,
+      // Add more detailed error information
+      monitorCommands: true
     });
 
     console.log('🔗 Attempting to connect to MongoDB...');
@@ -55,11 +157,19 @@ export async function validateMongoConnection(connectionString: string): Promise
     await client.db().admin().ping();
     console.log('✅ MongoDB ping successful');
     
-    // Test database access
+    // Test database access - use admin database for testing if no specific database
     console.log('📊 Testing database access...');
-    const db = client.db(dbName);
-    const collections = await db.listCollections().toArray();
+    const testDb = client.db(dbName);
+    const collections = await testDb.listCollections().toArray();
     console.log('✅ Database access successful, collections found:', collections.length);
+    
+    // If no database was specified in URI, list available databases
+    if (dbName === 'admin') {
+      console.log('📋 Listing available databases...');
+      const adminDb = client.db().admin();
+      const dbList = await adminDb.listDatabases();
+      console.log('📋 Available databases:', dbList.databases.map(db => db.name));
+    }
     
     await client.close();
     console.log('✅ MongoDB connection validation completed successfully');
@@ -71,8 +181,35 @@ export async function validateMongoConnection(connectionString: string): Promise
       console.error('❌ Error details:', {
         name: error.name,
         message: error.message,
-        code: (error as any).code
+        code: (error as any).code,
+        errno: (error as any).errno,
+        syscall: (error as any).syscall,
+        hostname: (error as any).hostname
       });
+      
+      // Provide specific guidance based on error type
+      if (error.message.includes('ENOTFOUND') && error.message.includes('_mongodb._tcp')) {
+        console.error('🔍 DNS Resolution Issue Detected:');
+        console.error('   • The SRV record for your MongoDB Atlas cluster cannot be resolved');
+        console.error('   • This could be due to:');
+        console.error('     - Incorrect cluster name in the connection string');
+        console.error('     - Network/DNS issues');
+        console.error('     - Firewall blocking DNS queries');
+        console.error('   • Try using the direct connection string instead of SRV');
+        console.error('   • Example: mongodb://username:password@cluster-shard-00-00.xxxxx.mongodb.net:27017,cluster-shard-00-01.xxxxx.mongodb.net:27017,cluster-shard-00-02.xxxxx.mongodb.net:27017/database?ssl=true&replicaSet=atlas-xxxxx-shard-0&authSource=admin&retryWrites=true&w=majority');
+      } else if (error.message.includes('ENOTFOUND')) {
+        console.error('🔍 DNS Resolution Issue:');
+        console.error('   • Cannot resolve the hostname');
+        console.error('   • Check your internet connection and DNS settings');
+      } else if (error.message.includes('ECONNREFUSED')) {
+        console.error('🔍 Connection Refused:');
+        console.error('   • The MongoDB server is not accepting connections');
+        console.error('   • Check if the server is running and accessible');
+      } else if (error.message.includes('ETIMEDOUT')) {
+        console.error('🔍 Connection Timeout:');
+        console.error('   • The connection attempt timed out');
+        console.error('   • Check your network connection and firewall settings');
+      }
     }
     return false;
   }
@@ -86,12 +223,31 @@ export async function initializeMongoConnection(connectionString: string, sessio
     console.log(`Initializing MongoDB connection for session: ${sessionId}`);
     
     // Parse the connection string to extract database name
-    const url = new URL(connectionString);
-    const dbName = url.pathname.slice(1) || 'test';
+    let dbName = 'test'; // Default database name
+    let hostname = 'localhost';
+    let port = '27017';
+    
+    try {
+      const url = new URL(connectionString);
+      hostname = url.hostname;
+      port = url.port || '27017';
+      
+      // Handle database name extraction - support URIs without database names
+      const pathname = url.pathname;
+      if (pathname && pathname.length > 1) {
+        dbName = pathname.slice(1); // Remove leading slash
+      } else {
+        // No database specified in URI, we'll use 'admin' for connection testing
+        dbName = 'admin';
+      }
+    } catch (urlError) {
+      console.log('⚠️ Could not parse as URL, using default values');
+      // If URL parsing fails, we'll still try to connect with defaults
+    }
     
     console.log('📊 Database name:', dbName);
-    console.log('🌐 Host:', url.hostname);
-    console.log('🔌 Port:', url.port || '27017');
+    console.log('🌐 Host:', hostname);
+    console.log('🔌 Port:', port);
     
     // Check if there's an existing session and close it first
     const { getSession } = await import('./session');
@@ -147,6 +303,14 @@ export async function initializeMongoConnection(connectionString: string, sessio
       const db = client.db(dbName);
       const collections = await db.listCollections().toArray();
       console.log('✅ Database access successful, collections found:', collections.length);
+      
+      // If no database was specified in URI, list available databases
+      if (dbName === 'admin') {
+        console.log('📋 Listing available databases...');
+        const adminDb = client.db().admin();
+        const dbList = await adminDb.listDatabases();
+        console.log('📋 Available databases:', dbList.databases.map(db => db.name));
+      }
     } catch (dbError) {
       console.error('❌ Database access failed:', dbError);
       throw dbError;
@@ -155,7 +319,7 @@ export async function initializeMongoConnection(connectionString: string, sessio
     // Store in session immediately after successful connection
     console.log(`Storing MongoDB connection in session: ${sessionId}`);
     const { createSession } = await import('./session');
-    createSession(sessionId, connectionString, undefined, client, 'mongodb');
+    createSession(sessionId, null, client, connectionString, 'mongodb');
     
     console.log(`MongoDB connection initialization completed for session: ${sessionId}`);
   } catch (error) {
@@ -249,18 +413,34 @@ export async function executeMongoQuery(query: string, sessionId: string): Promi
 }
 
 /**
- * Get all collections in MongoDB database
+ * Get available databases in MongoDB
  */
-export async function getMongoCollections(sessionId: string): Promise<TableInfo[]> {
+export async function getMongoDatabases(sessionId: string): Promise<string[]> {
   try {
     const client = await getMongoClient(sessionId);
-    const db = client.db();
+    const adminDb = client.db().admin();
+    const dbList = await adminDb.listDatabases();
+    
+    return dbList.databases.map(db => db.name);
+  } catch (error) {
+    console.error('Error getting MongoDB databases:', error);
+    throw error;
+  }
+}
+
+/**
+ * Get all collections in MongoDB database
+ */
+export async function getMongoCollections(sessionId: string, databaseName?: string): Promise<TableInfo[]> {
+  try {
+    const client = await getMongoClient(sessionId);
+    const db = databaseName ? client.db(databaseName) : client.db();
     
     const collections = await db.listCollections().toArray();
     
     return collections.map(collection => ({
       table_name: collection.name,
-      table_schema: 'default',
+      table_schema: databaseName || 'default',
       row_count: 0, // MongoDB doesn't provide this easily
       column_count: 0, // MongoDB is schema-less
       table_size: 0,

@@ -28,7 +28,7 @@ export default function EnhancedAIChat() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState<AIProvider>('openai');
+  const [selectedProvider, setSelectedProvider] = useState<AIProvider>('mistral');
   const [showSettings, setShowSettings] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
@@ -107,8 +107,6 @@ export default function EnhancedAIChat() {
 
   const getProviderIcon = (provider: AIProvider) => {
     switch (provider) {
-      case 'openai':
-        return <Sparkles className="w-4 h-4 text-green-500" />;
       case 'mistral':
         return <Bot className="w-4 h-4 text-blue-500" />;
       default:
@@ -118,8 +116,6 @@ export default function EnhancedAIChat() {
 
   const getProviderName = (provider: AIProvider) => {
     switch (provider) {
-      case 'openai':
-        return 'OpenAI GPT-3.5';
       case 'mistral':
         return 'Mistral AI';
       default:
@@ -157,20 +153,7 @@ export default function EnhancedAIChat() {
           <div className="mt-4 p-4 bg-gray-50 rounded-lg">
             <h3 className="text-sm font-medium text-gray-900 mb-3">AI Provider Settings</h3>
             <div className="space-y-3">
-              <label className="flex items-center gap-3 cursor-pointer">
-                <input
-                  type="radio"
-                  name="provider"
-                  value="openai"
-                  checked={selectedProvider === 'openai'}
-                  onChange={(e) => setSelectedProvider(e.target.value as AIProvider)}
-                  className="text-blue-600"
-                />
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-green-500" />
-                  <span className="text-sm">OpenAI GPT-3.5 (Recommended)</span>
-                </div>
-              </label>
+
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="radio"

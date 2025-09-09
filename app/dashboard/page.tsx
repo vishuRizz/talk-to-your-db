@@ -11,6 +11,7 @@ import EnhancedRelationshipGraph from '../components/EnhancedRelationshipGraph';
 import DatabaseAnalytics from '../components/DatabaseAnalytics';
 import EnhancedQueryEditor from '../components/EnhancedQueryEditor';
 import { QueryResult, TableInfo } from '../types/database';
+import { clientSessionValidation } from '../lib/session-middleware';
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState('overview');
@@ -30,7 +31,7 @@ export default function DashboardPage() {
   useEffect(() => {
     checkConnection();
     
-    // Set up periodic session check every 5 minutes
+    // Set up periodic session check every 2 minutes
     const sessionCheckInterval = setInterval(async () => {
       try {
         const response = await fetch('/api/session');
@@ -41,7 +42,7 @@ export default function DashboardPage() {
       } catch (error) {
         console.error('Periodic session check error:', error);
       }
-    }, 5 * 60 * 1000); // Check every 5 minutes
+    }, 2 * 60 * 1000); // Check every 2 minutes
 
     return () => {
       clearInterval(sessionCheckInterval);
@@ -50,21 +51,14 @@ export default function DashboardPage() {
 
   const checkConnection = async () => {
     try {
-      // First check session status
-      const sessionResponse = await fetch('/api/session');
-      if (sessionResponse.status === 401) {
-        console.log('Session expired or not found, redirecting to connect page');
-        router.push('/connect');
+      // Check session status using the utility
+      const sessionValid = await clientSessionValidation.redirectIfNoSession(router);
+      if (!sessionValid) {
         return;
       }
 
-      // Then load tables
-      const response = await fetch('/api/tables');
-      if (response.status === 401) {
-        console.log('Session expired during table load, redirecting to connect page');
-        router.push('/connect');
-        return;
-      }
+      // Load tables using the session-aware API call
+      const response = await clientSessionValidation.apiCall('/api/tables');
       if (response.ok) {
         setIsConnected(true);
         const data = await response.json();
@@ -84,12 +78,7 @@ export default function DashboardPage() {
 
   const loadTables = async () => {
     try {
-      const response = await fetch('/api/tables');
-      if (response.status === 401) {
-        console.log('Session expired during table load, redirecting to connect page');
-        router.push('/connect');
-        return;
-      }
+      const response = await clientSessionValidation.apiCall('/api/tables');
       if (response.ok) {
         const data = await response.json();
         setTables(data.tables);
@@ -117,16 +106,11 @@ export default function DashboardPage() {
     setIsExecuting(true);
     setError('');
     try {
-      const response = await fetch('/api/query', {
+      const response = await clientSessionValidation.apiCall('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sql: queryToExecute }),
       });
-
-      if (response.status === 401) {
-        router.push('/connect');
-        throw new Error('Session expired');
-      }
 
       if (response.ok) {
         const result = await response.json();
@@ -158,7 +142,7 @@ export default function DashboardPage() {
     try {
       console.log('Viewing table:', table.table_schema, table.table_name);
       
-      const response = await fetch('/api/query', {
+      const response = await clientSessionValidation.apiCall('/api/query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -167,12 +151,6 @@ export default function DashboardPage() {
       });
 
       console.log('Table view response status:', response.status);
-
-      if (response.status === 401) {
-        console.log('Session expired during table view, redirecting to connect');
-        router.push('/connect');
-        return;
-      }
 
       if (response.ok) {
         const result = await response.json();

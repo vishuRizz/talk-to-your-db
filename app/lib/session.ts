@@ -18,7 +18,7 @@ const MAX_SESSIONS = 100; // Maximum number of sessions to keep in memory
 
 let cleanupRunning = false;
 
-export function createSession(sessionId: string, connectionString: string, connectionPool?: Pool, mongoClient?: any, databaseType: 'postgresql' | 'mongodb' = 'postgresql'): void {
+export function createSession(sessionId: string, connectionPool: Pool | null, mongoClient: any, connectionString: string, databaseType: 'postgresql' | 'mongodb' = 'postgresql'): void {
   console.log(`🔄 Creating session: ${sessionId}, current sessions: ${sessions.size}, database type: ${databaseType}`);
 
   // Only clean up if we're at capacity
@@ -28,7 +28,7 @@ export function createSession(sessionId: string, connectionString: string, conne
 
   const now = Date.now();
   const sessionData = {
-    connectionPool,
+    connectionPool: connectionPool || undefined,
     mongoClient,
     connectionString,
     databaseType,
@@ -51,6 +51,14 @@ export function createSession(sessionId: string, connectionString: string, conne
   sessions.set(sessionId, sessionData);
   console.log(`✅ Session created: ${sessionId}, total sessions: ${sessions.size}`);
   console.log(`📋 All session IDs after creation: ${Array.from(sessions.keys()).join(', ')}`);
+  
+  // Verify session was actually stored
+  const storedSession = sessions.get(sessionId);
+  if (storedSession) {
+    console.log(`✅ Session verification: ${sessionId} is stored correctly`);
+  } else {
+    console.log(`❌ Session verification failed: ${sessionId} was not stored!`);
+  }
 }
 
 export function getSession(sessionId: string): { connectionPool?: Pool; mongoClient?: any; connectionString: string; databaseType: 'postgresql' | 'mongodb' } | null {
@@ -181,39 +189,39 @@ export function getSessionInfo(): { totalSessions: number; sessions: Array<{ id:
 }
 
 export function isSessionValid(sessionId: string): boolean {
-  console.log(`🔍 Validating session: ${sessionId}`);
-  console.log(`📊 Total sessions in memory: ${sessions.size}`);
+  console.log(`🔍 isSessionValid called for: ${sessionId}`);
+  console.log(`📊 Total sessions: ${sessions.size}`);
   console.log(`📋 Available session IDs: ${Array.from(sessions.keys()).join(', ')}`);
   
   const session = sessions.get(sessionId);
   if (!session) {
-    console.log(`❌ Session validation failed - session not found: ${sessionId}`);
+    console.log(`❌ Session not found in isSessionValid: ${sessionId}`);
     return false;
   }
+
+  // Check if session has expired
+  const now = Date.now();
+  const sessionAge = now - session.lastActivity;
   
-  const sessionAge = Date.now() - session.lastActivity;
-  const isValid = sessionAge <= SESSION_TIMEOUT;
-  
-  if (!isValid) {
-    console.log(`❌ Session validation failed - session expired: ${sessionId}, age: ${sessionAge}ms`);
-  } else {
-    console.log(`✅ Session validation successful: ${sessionId}, age: ${sessionAge}ms`);
-    // Update last activity when session is valid (similar to getSession)
-    session.lastActivity = Date.now();
+  if (sessionAge > SESSION_TIMEOUT) {
+    console.log(`❌ Session expired in isSessionValid: ${sessionId}, age: ${sessionAge}ms`);
+    deleteSession(sessionId);
+    return false;
   }
-  return isValid;
+
+  console.log(`✅ Session is valid: ${sessionId}`);
+  return true;
 }
 
 export function refreshSession(sessionId: string): boolean {
   const session = sessions.get(sessionId);
   if (!session) {
-    console.log(`Cannot refresh session - session not found: ${sessionId}`);
+    console.log(`❌ Cannot refresh session: ${sessionId} not found`);
     return false;
   }
-  
-  const oldActivity = session.lastActivity;
+
   session.lastActivity = Date.now();
-  console.log(`Session refreshed: ${sessionId}, old activity: ${oldActivity}, new activity: ${session.lastActivity}`);
+  console.log(`✅ Session refreshed: ${sessionId}`);
   return true;
 }
 
@@ -227,3 +235,40 @@ export function refreshSession(sessionId: string): boolean {
 //   }, CLEANUP_INTERVAL);
 // }, 5 * 60 * 1000); // Start cleanup after 5 minutes
 console.log('🧹 Session cleanup temporarily disabled for debugging');
+
+/**
+ * Client-side session utility functions
+ */
+export const clientSessionUtils = {
+  /**
+   * Check if user has a valid session by calling the session API
+   */
+  async checkSession(): Promise<{ valid: boolean; sessionId?: string; error?: string }> {
+    try {
+      const response = await fetch('/api/session');
+      const data = await response.json();
+      
+      if (response.ok && data.valid) {
+        return { valid: true, sessionId: data.sessionId };
+      } else {
+        return { valid: false, error: data.error || 'Session invalid' };
+      }
+    } catch (error) {
+      console.error('Session check error:', error);
+      return { valid: false, error: 'Failed to check session' };
+    }
+  },
+
+  /**
+   * Redirect to connect page if session is invalid
+   */
+  async redirectIfNoSession(router: any): Promise<boolean> {
+    const sessionCheck = await this.checkSession();
+    if (!sessionCheck.valid) {
+      console.log('No valid session found, redirecting to connect page');
+      router.push('/connect');
+      return false;
+    }
+    return true;
+  }
+};

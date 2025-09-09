@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeQuery, isConnected } from '../../lib/database';
 import { executeMongoQuery } from '../../lib/mongodb';
-import { cookies } from 'next/headers';
-import { refreshSession, getSession } from '../../lib/session';
+import { validateApiSession } from '../../lib/server-session-middleware';
 
 /**
  * POST /api/query
@@ -10,25 +9,33 @@ import { refreshSession, getSession } from '../../lib/session';
  */
 export async function POST(request: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const sessionId = cookieStore.get('db-session')?.value;
-    console.log('Query endpoint - Session ID:', sessionId);
-
-    if (!sessionId || !isConnected(sessionId)) {
-      console.log('Query endpoint - Session not valid');
+    // Validate session using middleware
+    const sessionValidation = await validateApiSession();
+    
+    if (!sessionValidation.valid) {
+      console.log('Query endpoint - No valid session found:', sessionValidation.error);
       return NextResponse.json(
         { error: 'Database not connected. Please connect to a database first.' },
         { status: 401 }
       );
     }
 
-    // Refresh session activity
-    refreshSession(sessionId);
+    const sessionId = sessionValidation.sessionId!;
+    console.log('Query endpoint - Session ID:', sessionId);
+
+    // Check if connection is still valid
+    if (!isConnected(sessionId)) {
+      return NextResponse.json(
+        { error: 'Database connection lost. Please reconnect.' },
+        { status: 401 }
+      );
+    }
 
     const { sql, params = [] } = await request.json();
     console.log('Query endpoint - Executing query:', sql);
 
     // Get session to determine database type
+    const { getSession } = await import('../../lib/session');
     const session = getSession(sessionId);
     if (!session) {
       return NextResponse.json(

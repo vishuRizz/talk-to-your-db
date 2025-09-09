@@ -2,29 +2,38 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getTables, getTableColumns, isConnected } from '../../lib/database';
 import { getMongoCollections, getMongoCollectionStructure } from '../../lib/mongodb';
 import { categorizeTables } from '../../lib/table-categorizer';
-import { cookies } from 'next/headers';
 import { ColumnInfo } from '../../types/database';
-import { refreshSession, getSession } from '../../lib/session';
+import { validateApiSession } from '../../lib/server-session-middleware';
 
 export async function GET(request: NextRequest) {
   try {
-    const cookieStore = await cookies();
-    const sessionId = cookieStore.get('db-session')?.value;
-
-    if (!sessionId || !isConnected(sessionId)) {
-      console.log('Tables API - No valid session found');
+    // Validate session using middleware
+    const sessionValidation = await validateApiSession();
+    
+    if (!sessionValidation.valid) {
+      console.log('Tables API - No valid session found:', sessionValidation.error);
       return NextResponse.json(
         { error: 'Database not connected. Please connect to a database first.' },
         { status: 401 }
       );
     }
 
-    // Refresh session activity
-    refreshSession(sessionId);
-
+    const sessionId = sessionValidation.sessionId!;
     console.log('Tables API - Loading tables for session:', sessionId);
     
+    // Check if connection is still valid
+    if (!isConnected(sessionId)) {
+      return NextResponse.json(
+        { error: 'Database connection lost. Please reconnect.' },
+        { status: 401 }
+      );
+    }
+    
+    let tables;
+    let tableColumns: Record<string, ColumnInfo[]> = {};
+    
     // Get session to determine database type
+    const { getSession } = await import('../../lib/session');
     const session = getSession(sessionId);
     if (!session) {
       return NextResponse.json(
@@ -32,9 +41,6 @@ export async function GET(request: NextRequest) {
         { status: 401 }
       );
     }
-    
-    let tables;
-    let tableColumns: Record<string, ColumnInfo[]> = {};
     
     if (session.databaseType === 'mongodb') {
       console.log('Tables API - Loading MongoDB collections');
